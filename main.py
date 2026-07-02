@@ -14,7 +14,7 @@ import msal
 import requests
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 load_dotenv()
 
@@ -76,14 +76,15 @@ spam_guard_lock = Lock()
 
 
 class Lead(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, extra="ignore")
+    model_config = ConfigDict(str_strip_whitespace=True, extra="ignore", populate_by_name=True)
 
     firstName: str = Field(..., min_length=1, max_length=80)
     lastName: str = Field("", max_length=80)
     email: str = Field(..., min_length=3, max_length=254)
+    companyName: str = Field("", max_length=120)
     phoneNumber: str = Field("", max_length=50)
     selectService: str = Field(..., min_length=2, max_length=120)
-    messages: str = Field(..., min_length=5, max_length=2000)
+    message: str = Field(..., min_length=5, max_length=2000, validation_alias=AliasChoices("message", "messages"))
     website: str = Field("", max_length=200)
     faxNumber: str = Field("", max_length=100)
 
@@ -169,10 +170,11 @@ def validate_and_normalize_lead(lead):
     normalized = {
         "firstName": clean_single_line(lead_data.get("firstName")),
         "lastName": clean_single_line(lead_data.get("lastName")),
+        "companyName": clean_single_line(lead_data.get("companyName")),
         "email": clean_single_line(lead_data.get("email")).lower(),
         "phoneNumber": clean_single_line(lead_data.get("phoneNumber")),
         "selectService": clean_single_line(lead_data.get("selectService")),
-        "messages": clean_message(lead_data.get("messages")),
+        "message": clean_message(lead_data.get("message")),
     }
 
     honeypot_values = [
@@ -202,19 +204,21 @@ def validate_and_normalize_lead(lead):
 
     spam_score = 0
     spam_signals = []
-    message_without_spaces = re.sub(r"\s+", "", normalized["messages"])
+    message_without_spaces = re.sub(r"\s+", "", normalized["message"])
     email_local = normalized["email"].split("@", 1)[0]
 
-    for field_name in ["firstName", "lastName", "messages"]:
+    for field_name in ["firstName", "lastName", "companyName", "message"]:
+        if field_name == "companyName" and not normalized[field_name]:
+            continue
         if random_token_like(normalized[field_name]):
             spam_score += 2
             spam_signals.append(f"{field_name} looks random")
 
-    if len(normalized["messages"]) < 15:
+    if len(normalized["message"]) < 15:
         spam_score += 1
         spam_signals.append("message is very short")
 
-    if len(message_without_spaces) >= 12 and " " not in normalized["messages"]:
+    if len(message_without_spaces) >= 12 and " " not in normalized["message"]:
         spam_score += 1
         spam_signals.append("message has no spaces")
 
@@ -222,7 +226,7 @@ def validate_and_normalize_lead(lead):
         spam_score += 1
         spam_signals.append("email local-part has many dots")
 
-    if URL_RE.search(normalized["messages"]):
+    if URL_RE.search(normalized["message"]):
         spam_score += 2
         spam_signals.append("message contains a url")
 
@@ -237,7 +241,7 @@ def duplicate_lead_exists(lead_data):
         [
             lead_data["email"],
             lead_data["selectService"].lower(),
-            lead_data["messages"].lower(),
+            lead_data["message"].lower(),
         ]
     )
     fingerprint = sha256(fingerprint_source.encode("utf-8")).hexdigest()
@@ -311,9 +315,10 @@ def save_to_excel(token, lead):
                 lead.firstName,
                 lead.lastName,
                 lead.email,
+                lead.companyName,
                 lead.phoneNumber,
                 lead.selectService,
-                lead.messages,
+                lead.message,
             ]]
         }
 
@@ -379,7 +384,7 @@ def format_html_message(value):
     return escape(cleaned).replace("\n", "<br>")
 
 
-def build_details_table(full_name, email, phone, service, message):
+def build_details_table(full_name, company_name, email, phone, service, message):
     label_style = (
         "padding:10px 0; width:140px; vertical-align:top; "
         "font-size:14px; line-height:22px; font-weight:600; color:#102a43;"
@@ -395,6 +400,10 @@ def build_details_table(full_name, email, phone, service, message):
             <tr>
                 <td style="{label_style}">Name</td>
                 <td style="{value_style}">{full_name}</td>
+            </tr>
+            <tr>
+                <td style="{label_style}">Company</td>
+                <td style="{value_style}">{company_name}</td>
             </tr>
             <tr>
                 <td style="{label_style}">Email</td>
@@ -472,11 +481,12 @@ def build_lead_context(lead_data):
         )
     )
     first_name = format_html_text(lead_data.get("firstName"))
+    company_name = format_html_text(lead_data.get("companyName"))
     email = format_html_text(lead_data.get("email"))
     phone = format_html_text(lead_data.get("phoneNumber"))
     service = format_html_text(lead_data.get("selectService"))
-    message = format_html_message(lead_data.get("messages"))
-    details_table = build_details_table(full_name, email, phone, service, message)
+    message = format_html_message(lead_data.get("message"))
+    details_table = build_details_table(full_name, company_name, email, phone, service, message)
 
     logo_attachment = get_inline_logo_attachment()
     attachments = [logo_attachment] if logo_attachment else None
