@@ -80,11 +80,11 @@ class Lead(BaseModel):
 
     firstName: str = Field(..., min_length=1, max_length=80)
     lastName: str = Field("", max_length=80)
-    email: str = Field(..., min_length=3, max_length=254)
+    email: str = Field(..., min_length=3, max_length=254, validation_alias=AliasChoices("email", "businessEmail"))
     companyName: str = Field("", max_length=120)
     phoneNumber: str = Field("", max_length=50)
-    selectService: str = Field(..., min_length=2, max_length=120)
-    message: str = Field(..., min_length=5, max_length=2000, validation_alias=AliasChoices("message", "messages"))
+    selectService: str = Field(..., min_length=2, max_length=120, validation_alias=AliasChoices("selectService", "serviceInterestedIn"))
+    message: str = Field(..., min_length=5, max_length=2000, validation_alias=AliasChoices("message", "messages", "projectDetails"))
     website: str = Field("", max_length=200)
     faxNumber: str = Field("", max_length=100)
 
