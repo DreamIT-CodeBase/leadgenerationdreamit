@@ -63,4 +63,4 @@ jobs:
         with:
           app-name: 'dreamitleadapi'
           slot-name: 'Production'
-          publish-profile: ${{ secrets.AZUREAPPSERVICE_PUBLISHPROFILE_70E94869FF6E47A8A5F5070F586831CC }}
+          publish-profile: ${{ secrets.AZUREAPPSERVICE_PUBLISHPROFILE_7161CADA91FE471ABC1ED985BCF577E1 }}
