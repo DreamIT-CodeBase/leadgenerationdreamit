@@ -4,3 +4,4 @@ requests
 msal
 python-dotenv
 pymssql
+PyJWT[crypto]

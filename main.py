@@ -16,7 +16,7 @@ from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
-from newsletter import create_newsletter_router, ensure_tables, upsert_subscriber
+from newsletter import create_newsletter_router, record_lead, upsert_subscriber
 
 load_dotenv()
 
@@ -699,6 +699,12 @@ def create_lead(lead: Lead, background_tasks: BackgroundTasks, request: Request)
         }
 
     background_tasks.add_task(send_lead_notifications, lead_data)
+    background_tasks.add_task(
+        record_lead,
+        lead_data,
+        lead.subscribeToNewsletter,
+        client_ip,
+    )
 
     if lead.subscribeToNewsletter:
         full_name = " ".join(

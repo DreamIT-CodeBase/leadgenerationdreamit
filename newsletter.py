@@ -5,10 +5,12 @@ import sqlite3
 import time
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
+from functools import lru_cache
 from html import escape
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+import jwt
 import requests
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
@@ -31,6 +33,13 @@ API_PUBLIC_URL = os.getenv(
     "https://dreamitleadapi-dshjfhfegxe0eea3.eastasia-01.azurewebsites.net",
 ).rstrip("/")
 NEWSLETTER_CRON_SECRET = os.getenv("NEWSLETTER_CRON_SECRET", "")
+TENANT_ID = os.getenv("TENANT_ID", "").strip()
+ENTRA_CLIENT_ID = os.getenv("ENTRA_CLIENT_ID", "").strip()
+ENTRA_ALLOWED_EMAILS = {
+    email.strip().lower()
+    for email in os.getenv("ENTRA_ALLOWED_EMAILS", "").split(",")
+    if email.strip()
+}
 
 SQL_SERVER = os.getenv("SQL_SERVER", "").strip()
 SQL_DATABASE = os.getenv("SQL_DATABASE", "").strip()
@@ -50,6 +59,19 @@ class NewsletterSubscribeRequest(BaseModel):
     source: str = Field("website", max_length=80)
 
 
+class BulkSubscribeItem(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="ignore")
+
+    email: str = Field(..., min_length=3, max_length=254)
+    name: str = Field("", max_length=160)
+
+
+class BulkSubscribeRequest(BaseModel):
+    items: List[BulkSubscribeItem] = Field(..., min_length=1, max_length=500)
+    source: str = Field("admin-bulk", max_length=80)
+    send_welcome: bool = False
+
+
 class ExtraPostItem(BaseModel):
     slug: str
     title: str
@@ -58,6 +80,48 @@ class ExtraPostItem(BaseModel):
 
 class SyncPostsRequest(BaseModel):
     extra_posts: List[ExtraPostItem] = Field(default_factory=list)
+
+
+@lru_cache(maxsize=2)
+def _get_jwk_client(tenant_id: str) -> jwt.PyJWKClient:
+    jwks_url = f"https://login.microsoftonline.com/{tenant_id}/discovery/v2.0/keys"
+    return jwt.PyJWKClient(jwks_url)
+
+
+def _verify_entra_bearer_token(authorization: Optional[str]) -> Optional[Dict[str, Any]]:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        return None
+    if not TENANT_ID or not ENTRA_CLIENT_ID:
+        return None
+
+    token = authorization.split(" ", 1)[1].strip()
+    if not token:
+        return None
+
+    try:
+        jwk_client = _get_jwk_client(TENANT_ID)
+        signing_key = jwk_client.get_signing_key_from_jwt(token)
+        claims = jwt.decode(
+            token,
+            signing_key.key,
+            algorithms=["RS256"],
+            audience=ENTRA_CLIENT_ID,
+            issuer=f"https://login.microsoftonline.com/{TENANT_ID}/v2.0",
+        )
+        if claims.get("tid") != TENANT_ID:
+            return None
+        email = (
+            claims.get("preferred_username")
+            or claims.get("email")
+            or claims.get("upn")
+            or ""
+        ).strip().lower()
+        if ENTRA_ALLOWED_EMAILS and email not in ENTRA_ALLOWED_EMAILS:
+            return None
+        return claims
+    except Exception:
+        logger.warning("Entra token validation failed", exc_info=True)
+        return None
 
 
 def _connect_mssql():
@@ -166,6 +230,26 @@ def ensure_tables():
                 )
                 """,
             )
+            _execute(
+                conn,
+                True,
+                """
+                IF OBJECT_ID('dbo.website_leads', 'U') IS NULL
+                CREATE TABLE dbo.website_leads (
+                    id INT IDENTITY(1,1) PRIMARY KEY,
+                    first_name NVARCHAR(80) NOT NULL DEFAULT '',
+                    last_name NVARCHAR(80) NOT NULL DEFAULT '',
+                    email NVARCHAR(254) NOT NULL,
+                    company_name NVARCHAR(120) NOT NULL DEFAULT '',
+                    phone_number NVARCHAR(50) NOT NULL DEFAULT '',
+                    select_service NVARCHAR(120) NOT NULL DEFAULT '',
+                    message NVARCHAR(2000) NOT NULL DEFAULT '',
+                    subscribe_to_newsletter BIT NOT NULL DEFAULT 1,
+                    client_ip NVARCHAR(64) NOT NULL DEFAULT '',
+                    created_at DATETIME2 NOT NULL CONSTRAINT DF_wl_created DEFAULT SYSUTCDATETIME()
+                )
+                """,
+            )
         else:
             _execute(
                 conn,
@@ -194,6 +278,25 @@ def ensure_tables():
                     url TEXT NOT NULL,
                     sent_at TEXT NOT NULL DEFAULT (datetime('now')),
                     recipient_count INTEGER NOT NULL DEFAULT 0
+                )
+                """,
+            )
+            _execute(
+                conn,
+                False,
+                """
+                CREATE TABLE IF NOT EXISTS website_leads (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    first_name TEXT NOT NULL DEFAULT '',
+                    last_name TEXT NOT NULL DEFAULT '',
+                    email TEXT NOT NULL,
+                    company_name TEXT NOT NULL DEFAULT '',
+                    phone_number TEXT NOT NULL DEFAULT '',
+                    select_service TEXT NOT NULL DEFAULT '',
+                    message TEXT NOT NULL DEFAULT '',
+                    subscribe_to_newsletter INTEGER NOT NULL DEFAULT 1,
+                    client_ip TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
                 )
                 """,
             )
@@ -243,6 +346,36 @@ def upsert_subscriber(email: str, name: str = "", source: str = "website") -> tu
             (clean_email, clean_name, clean_source, token),
         )
         return token, True
+
+
+def record_lead(lead_data: Dict[str, Any], subscribe_to_newsletter: bool, client_ip: str = ""):
+    try:
+        ensure_tables()
+        with get_db() as (conn, is_mssql):
+            _execute(
+                conn,
+                is_mssql,
+                """
+                INSERT INTO website_leads (
+                    first_name, last_name, email, company_name, phone_number,
+                    select_service, message, subscribe_to_newsletter, client_ip
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    (lead_data.get("firstName") or "")[:80],
+                    (lead_data.get("lastName") or "")[:80],
+                    (lead_data.get("email") or "")[:254],
+                    (lead_data.get("companyName") or "")[:120],
+                    (lead_data.get("phoneNumber") or "")[:50],
+                    (lead_data.get("selectService") or "")[:120],
+                    (lead_data.get("message") or "")[:2000],
+                    1 if subscribe_to_newsletter else 0,
+                    (client_ip or "")[:64],
+                ),
+            )
+    except Exception:
+        logger.exception("Failed saving lead to database")
 
 
 def _record_sent_post(conn: Any, is_mssql: bool, post: dict, recipient_count: int):
@@ -443,18 +576,28 @@ def create_newsletter_router(
         return HTMLResponse(
             "<html><body style='font-family:Arial,sans-serif;padding:40px;text-align:center;'>"
             "<h2>You have been unsubscribed</h2>"
-            "<p>You will no longer receive glossary, blog, or case study update emails from Dream IT Consulting Services.</p>"
+            "<p>You will no longer receive update emails from Dream IT Consulting Services.</p>"
             f"<p><a href='{SITE_URL}'>Return to Dream IT</a></p>"
             "</body></html>"
         )
 
-    def _require_cron_secret(secret: Optional[str]):
-        if not NEWSLETTER_CRON_SECRET or secret != NEWSLETTER_CRON_SECRET:
-            raise HTTPException(status_code=401, detail="Unauthorized.")
+    def _require_admin_auth(
+        authorization: Optional[str],
+        x_newsletter_secret: Optional[str],
+    ):
+        if NEWSLETTER_CRON_SECRET and x_newsletter_secret == NEWSLETTER_CRON_SECRET:
+            return {"auth": "secret"}
+        claims = _verify_entra_bearer_token(authorization)
+        if claims:
+            return claims
+        raise HTTPException(status_code=401, detail="Unauthorized. Please sign in with Dream IT Microsoft Entra ID.")
 
     @router.get("/stats")
-    def stats(x_newsletter_secret: Optional[str] = Header(default=None)):
-        _require_cron_secret(x_newsletter_secret)
+    def stats(
+        authorization: Optional[str] = Header(default=None),
+        x_newsletter_secret: Optional[str] = Header(default=None),
+    ):
+        _require_admin_auth(authorization, x_newsletter_secret)
         ensure_tables()
         with get_db() as (conn, is_mssql):
             active_row = _fetchone(
@@ -472,16 +615,25 @@ def create_newsletter_router(
                 is_mssql,
                 "SELECT COUNT(*) AS cnt FROM newsletter_sent_posts",
             )
+            leads_row = _fetchone(
+                conn,
+                is_mssql,
+                "SELECT COUNT(*) AS cnt FROM website_leads",
+            )
         return {
             "backend": "azure_sql" if USE_MSSQL else "sqlite",
             "active_subscribers": active_row["cnt"] if active_row else 0,
             "total_subscribers": total_row["cnt"] if total_row else 0,
             "sent_posts": sent_row["cnt"] if sent_row else 0,
+            "total_leads": leads_row["cnt"] if leads_row else 0,
         }
 
     @router.get("/subscribers")
-    def list_subscribers(x_newsletter_secret: Optional[str] = Header(default=None)):
-        _require_cron_secret(x_newsletter_secret)
+    def list_subscribers(
+        authorization: Optional[str] = Header(default=None),
+        x_newsletter_secret: Optional[str] = Header(default=None),
+    ):
+        _require_admin_auth(authorization, x_newsletter_secret)
         ensure_tables()
         with get_db() as (conn, is_mssql):
             subscribers = _fetchall(
@@ -523,13 +675,91 @@ def create_newsletter_router(
             "sent_posts": sent_posts,
         }
 
+    @router.get("/leads")
+    def list_leads(
+        authorization: Optional[str] = Header(default=None),
+        x_newsletter_secret: Optional[str] = Header(default=None),
+    ):
+        _require_admin_auth(authorization, x_newsletter_secret)
+        ensure_tables()
+        with get_db() as (conn, is_mssql):
+            leads = _fetchall(
+                conn,
+                is_mssql,
+                """
+                SELECT id, first_name, last_name, email, company_name, phone_number,
+                       select_service, message, subscribe_to_newsletter, client_ip, created_at
+                FROM website_leads
+                ORDER BY id DESC
+                """,
+            )
+        for lead in leads:
+            lead["subscribe_to_newsletter"] = bool(lead.get("subscribe_to_newsletter"))
+            if lead.get("created_at") is not None:
+                lead["created_at"] = str(lead["created_at"])
+        return {
+            "total_leads": len(leads),
+            "leads": leads,
+        }
+
+    @router.post("/bulk-subscribe")
+    def bulk_subscribe(
+        payload: BulkSubscribeRequest,
+        background_tasks: BackgroundTasks,
+        authorization: Optional[str] = Header(default=None),
+        x_newsletter_secret: Optional[str] = Header(default=None),
+    ):
+        _require_admin_auth(authorization, x_newsletter_secret)
+        ensure_tables()
+
+        subscribed_count = 0
+        already_active = 0
+        invalid_emails: List[str] = []
+        seen_emails = set()
+
+        for item in payload.items:
+            clean_email = item.email.strip().lower()
+            if clean_email in seen_emails:
+                continue
+            seen_emails.add(clean_email)
+
+            if not email_re.match(clean_email):
+                invalid_emails.append(item.email)
+                continue
+
+            token, send_welcome = upsert_subscriber(
+                clean_email,
+                item.name,
+                payload.source,
+            )
+            if send_welcome:
+                subscribed_count += 1
+                if payload.send_welcome:
+                    background_tasks.add_task(
+                        _send_welcome_email,
+                        clean_email,
+                        item.name.strip(),
+                        token,
+                    )
+            else:
+                already_active += 1
+
+        return {
+            "status": "ok",
+            "total_processed": len(seen_emails),
+            "subscribed_or_reactivated": subscribed_count,
+            "already_active": already_active,
+            "invalid_emails": invalid_emails,
+        }
+
     @router.post("/sync-and-send")
     def sync_and_send(
         body: Optional[SyncPostsRequest] = None,
         seed: bool = Query(default=False),
+        authorization: Optional[str] = Header(default=None),
         x_newsletter_secret: Optional[str] = Header(default=None),
     ):
-        _require_cron_secret(x_newsletter_secret)
+        _require_admin_auth(authorization, x_newsletter_secret)
         ensure_tables()
 
         posts_by_key: Dict[str, dict] = {}
@@ -584,7 +814,7 @@ def create_newsletter_router(
 
         for post in new_posts:
             label = group_labels.get(post["group"], "New Update")
-            subject = f"{label}: {post['title']}"
+            subject = f"Dream IT Updates: {post['title']}"
             sent_for_post = 0
 
             for sub in subscribers:
@@ -595,7 +825,7 @@ def create_newsletter_router(
                         {greeting}
                     </p>
                     <p style="margin:0 0 14px 0; font-size:15px; line-height:24px; color:#486581;">
-                        We just published a <strong>{escape(label.lower())}</strong> on Dream IT Consulting Services:
+                        We just published a new update on Dream IT Consulting Services:
                     </p>
                     <h2 style="margin:0 0 18px 0; font-size:20px; line-height:28px; color:#102a43;">
                         {escape(post['title'])}
@@ -603,7 +833,7 @@ def create_newsletter_router(
                     <p style="margin:0 0 24px 0;">
                         <a href="{escape(post['url'])}"
                            style="display:inline-block; padding:12px 22px; background:#00A9FF; color:#ffffff; text-decoration:none; border-radius:6px; font-weight:600; font-size:14px;">
-                            Read {escape(label)}
+                            Read Update
                         </a>
                     </p>
                     <p style="margin:0; font-size:12px; line-height:18px; color:#7b8794;">
@@ -611,7 +841,7 @@ def create_newsletter_router(
                         <a href="{unsubscribe_url}" style="color:#0b66c3; text-decoration:underline;">Unsubscribe</a>
                     </p>
                 """
-                html = build_email_layout(label, content, logo_src)
+                html = build_email_layout("Dream IT Updates", content, logo_src)
                 result = send_email(token, subject, html, [sub["email"]], attachments=attachments)
                 if result == "Email Sent":
                     sent_for_post += 1
