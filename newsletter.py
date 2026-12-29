@@ -809,26 +809,26 @@ def create_newsletter_router(
         group_meta = {
             "blogs": {
                 "badge": "New Blog Post",
-                "subject_prefix": "New Blog from Dream IT",
+                "subject_prefix": "New Blog from Dream IT Consulting Services",
                 "intro": "We have published a new blog article on Dream IT Consulting Services with practical insights for modern data, cloud, and AI teams:",
                 "cta": "Read Full Blog",
             },
             "case-studies": {
                 "badge": "New Case Study",
-                "subject_prefix": "New Case Study from Dream IT",
+                "subject_prefix": "New Case Study from Dream IT Consulting Services",
                 "intro": "We have published a new client case study on Dream IT Consulting Services showcasing architecture decisions and measurable business outcomes:",
                 "cta": "Read Case Study",
             },
             "glossary": {
                 "badge": "New Glossary Guide",
-                "subject_prefix": "New Glossary Guide from Dream IT",
-                "intro": "We have added a new glossary guide to the Dream IT Knowledge Base to help business and technology leaders navigate modern data, analytics, and AI concepts:",
+                "subject_prefix": "New Glossary Guide from Dream IT Consulting Services",
+                "intro": "We have added a new glossary guide to the Dream IT Consulting Services Knowledge Base to help business and technology leaders navigate modern data, analytics, and AI concepts:",
                 "cta": "Read Glossary Guide",
             },
         }
         default_meta = {
             "badge": "New Update",
-            "subject_prefix": "Dream IT Consulting Updates",
+            "subject_prefix": "Dream IT Consulting Services Updates",
             "intro": "We have published a new resource on Dream IT Consulting Services:",
             "cta": "Read More",
         }
@@ -876,7 +876,7 @@ def create_newsletter_router(
                         <a href="{unsubscribe_url}" style="color:#0b66c3; text-decoration:underline;">Unsubscribe</a>
                     </p>
                 """
-                html = build_email_layout("Dream IT Consulting Updates", content, logo_src)
+                html = build_email_layout("Dream IT Consulting Services Updates", content, logo_src)
                 result = send_email(token, subject, html, [sub["email"]], attachments=attachments)
                 if result == "Email Sent":
                     sent_for_post += 1
