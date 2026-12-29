@@ -806,42 +806,77 @@ def create_newsletter_router(
         token = get_token()
         logo_src, attachments = _logo_context()
         total_sent = 0
-        group_labels = {
-            "blogs": "New Blog Post",
-            "case-studies": "New Case Study",
-            "glossary": "New Glossary Term",
+        group_meta = {
+            "blogs": {
+                "badge": "New Blog Post",
+                "subject_prefix": "New Blog from Dream IT",
+                "intro": "We have published a new blog article on Dream IT Consulting Services with practical insights for modern data, cloud, and AI teams:",
+                "cta": "Read Full Blog",
+            },
+            "case-studies": {
+                "badge": "New Case Study",
+                "subject_prefix": "New Case Study from Dream IT",
+                "intro": "We have published a new client case study on Dream IT Consulting Services showcasing architecture decisions and measurable business outcomes:",
+                "cta": "Read Case Study",
+            },
+            "glossary": {
+                "badge": "New Glossary Guide",
+                "subject_prefix": "New Glossary Guide from Dream IT",
+                "intro": "We have added a new glossary guide to the Dream IT Knowledge Base to help business and technology leaders navigate modern data, analytics, and AI concepts:",
+                "cta": "Read Glossary Guide",
+            },
+        }
+        default_meta = {
+            "badge": "New Update",
+            "subject_prefix": "Dream IT Consulting Updates",
+            "intro": "We have published a new resource on Dream IT Consulting Services:",
+            "cta": "Read More",
         }
 
         for post in new_posts:
-            label = group_labels.get(post["group"], "New Update")
-            subject = f"Dream IT Updates: {post['title']}"
+            meta = group_meta.get(post["group"], default_meta)
+            subject = f"{meta['subject_prefix']}: {post['title']}"
             sent_for_post = 0
 
             for sub in subscribers:
                 unsubscribe_url = f"{API_PUBLIC_URL}/newsletter/unsubscribe?token={sub['unsubscribe_token']}"
                 greeting = f"Hi {escape(sub['name'])}," if sub["name"] else "Hello,"
                 content = f"""
-                    <p style="margin:0 0 16px 0; font-size:15px; line-height:24px; color:#486581;">
+                    <p style="margin:0 0 14px 0; font-size:15px; line-height:24px; color:#334e68;">
                         {greeting}
                     </p>
-                    <p style="margin:0 0 14px 0; font-size:15px; line-height:24px; color:#486581;">
-                        We just published a new update on Dream IT Consulting Services:
+                    <p style="margin:0 0 18px 0; font-size:15px; line-height:24px; color:#486581;">
+                        {escape(meta['intro'])}
                     </p>
-                    <h2 style="margin:0 0 18px 0; font-size:20px; line-height:28px; color:#102a43;">
-                        {escape(post['title'])}
-                    </h2>
+                    <div style="margin:0 0 22px 0; padding:18px 20px; background:#f8fafc; border:1px solid #e2e8f0; border-left:4px solid #00A9FF; border-radius:8px;">
+                        <div style="margin:0 0 8px 0;">
+                            <span style="display:inline-block; padding:4px 10px; background:#e0f2fe; color:#0369a1; border-radius:999px; font-size:11px; font-weight:700; letter-spacing:0.6px; text-transform:uppercase;">
+                                {escape(meta['badge'])}
+                            </span>
+                        </div>
+                        <h2 style="margin:0 0 8px 0; font-size:20px; line-height:28px; color:#102a43; font-weight:700;">
+                            {escape(post['title'])}
+                        </h2>
+                        <p style="margin:0; font-size:13px; line-height:20px; color:#627d98;">
+                            Explore key concepts, architecture patterns, and practical enterprise takeaways curated by the Dream IT Consulting Services team.
+                        </p>
+                    </div>
                     <p style="margin:0 0 24px 0;">
                         <a href="{escape(post['url'])}"
-                           style="display:inline-block; padding:12px 22px; background:#00A9FF; color:#ffffff; text-decoration:none; border-radius:6px; font-weight:600; font-size:14px;">
-                            Read Update
+                           style="display:inline-block; padding:12px 24px; background:#00A9FF; color:#ffffff; text-decoration:none; border-radius:6px; font-weight:600; font-size:14px;">
+                            {escape(meta['cta'])} &rarr;
                         </a>
                     </p>
-                    <p style="margin:0; font-size:12px; line-height:18px; color:#7b8794;">
-                        You are receiving this because you subscribed to Dream IT updates.
+                    <p style="margin:0 0 20px 0; font-size:14px; line-height:22px; color:#486581;">
+                        Best regards,<br />
+                        <strong style="color:#102a43;">Dream IT Consulting Services Team</strong>
+                    </p>
+                    <p style="margin:0; padding-top:16px; border-top:1px solid #e6edf5; font-size:12px; line-height:18px; color:#7b8794;">
+                        You are receiving this email because you subscribed to Dream IT Consulting Services updates.
                         <a href="{unsubscribe_url}" style="color:#0b66c3; text-decoration:underline;">Unsubscribe</a>
                     </p>
                 """
-                html = build_email_layout("Dream IT Updates", content, logo_src)
+                html = build_email_layout("Dream IT Consulting Updates", content, logo_src)
                 result = send_email(token, subject, html, [sub["email"]], attachments=attachments)
                 if result == "Email Sent":
                     sent_for_post += 1
