@@ -355,16 +355,12 @@ def create_newsletter_router(
                     Your subscription to <strong>Dream IT Consulting Services</strong> updates is confirmed.
                 </p>
                 <p style="margin:0 0 22px 0; font-size:15px; line-height:24px; color:#486581;">
-                    You will automatically receive an email whenever we publish a new <strong>Glossary</strong> term, <strong>Blog</strong> post, or <strong>Case Study</strong> on our website.
+                    You will automatically receive an email whenever we publish new <strong>Updates</strong> on our website.
                 </p>
                 <p style="margin:0 0 22px 0;">
                     <a href="{SITE_URL}/insights"
-                       style="display:inline-block; padding:12px 22px; background:#00A9FF; color:#ffffff; text-decoration:none; border-radius:6px; font-weight:600; font-size:14px; margin-right:8px;">
-                        Explore Blogs &amp; Case Studies
-                    </a>
-                    <a href="{SITE_URL}/glossary"
-                       style="display:inline-block; padding:12px 22px; background:#072032; color:#ffffff; text-decoration:none; border-radius:6px; font-weight:600; font-size:14px;">
-                        Browse Glossary
+                       style="display:inline-block; padding:12px 22px; background:#00A9FF; color:#ffffff; text-decoration:none; border-radius:6px; font-weight:600; font-size:14px;">
+                        Explore Dream IT Updates
                     </a>
                 </p>
                 <p style="margin:0; font-size:12px; line-height:18px; color:#7b8794;">
@@ -375,7 +371,7 @@ def create_newsletter_router(
             html = build_email_layout("Subscription Acknowledgement", content, logo_src)
             status = send_email(
                 token,
-                "Subscription Confirmed — Dream IT Blogs, Case Studies & Glossary",
+                "Subscription Confirmed — Dream IT Updates",
                 html,
                 [email],
                 attachments=attachments,
