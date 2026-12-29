@@ -719,7 +719,6 @@ def create_lead(lead: Lead, background_tasks: BackgroundTasks, request: Request)
     }
 
 
-ensure_tables()
 app.include_router(
     create_newsletter_router(
         email_re=EMAIL_RE,

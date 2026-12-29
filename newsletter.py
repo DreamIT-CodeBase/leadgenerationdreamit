@@ -65,7 +65,7 @@ def _connect_mssql():
         raise RuntimeError("pymssql is required when SQL_SERVER is configured")
 
     last_exc = None
-    for attempt in range(3):
+    for attempt in range(5):
         try:
             return pymssql.connect(
                 server=SQL_SERVER,
@@ -79,8 +79,8 @@ def _connect_mssql():
             )
         except Exception as exc:
             last_exc = exc
-            if attempt < 2:
-                time.sleep(3)
+            if attempt < 4:
+                time.sleep(5)
     raise last_exc
 
 
