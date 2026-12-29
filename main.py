@@ -14,7 +14,9 @@ import msal
 import requests
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from newsletter import create_newsletter_router, ensure_tables, upsert_subscriber
 
 load_dotenv()
 
@@ -23,6 +25,26 @@ if not logging.getLogger().handlers:
 
 app = FastAPI()
 logger = logging.getLogger("dreamit.leads")
+
+cors_origins = sorted(
+    {
+        "https://www.dreamitcs.com",
+        "https://dreamitcs.com",
+        "http://localhost:3000",
+        *{
+            origin.strip().rstrip("/")
+            for origin in os.getenv("ALLOWED_ORIGINS", "").split(",")
+            if origin.strip()
+        },
+    }
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cors_origins,
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 CLIENT_ID = os.getenv("CLIENT_ID")
 CLIENT_SECRET = os.getenv("CLIENT_SECRET")
@@ -87,6 +109,7 @@ class Lead(BaseModel):
     message: str = Field(..., min_length=5, max_length=2000, validation_alias=AliasChoices("message", "messages", "projectDetails"))
     website: str = Field("", max_length=200)
     faxNumber: str = Field("", max_length=100)
+    subscribeToNewsletter: bool = True
 
 
 def clean_single_line(value):
@@ -677,9 +700,37 @@ def create_lead(lead: Lead, background_tasks: BackgroundTasks, request: Request)
 
     background_tasks.add_task(send_lead_notifications, lead_data)
 
+    if lead.subscribeToNewsletter:
+        full_name = " ".join(
+            part for part in [lead_data.get("firstName"), lead_data.get("lastName")] if part
+        )
+        background_tasks.add_task(
+            upsert_subscriber,
+            lead_data["email"],
+            full_name,
+            "contact-form",
+        )
+
     return {
         "status": "accepted",
         "message": "Lead received. Email processing queued in background.",
         "admin_email": "queued",
         "user_email": "queued",
     }
+
+
+ensure_tables()
+app.include_router(
+    create_newsletter_router(
+        email_re=EMAIL_RE,
+        origin_allowed=origin_allowed,
+        get_client_ip=get_client_ip,
+        rate_limit_exceeded=rate_limit_exceeded,
+        get_token=get_token,
+        send_email=send_email,
+        build_email_layout=build_email_layout,
+        get_inline_logo_attachment=get_inline_logo_attachment,
+        inline_logo_cid=INLINE_LOGO_CID,
+        fallback_logo_url=FALLBACK_LOGO_URL,
+    )
+)

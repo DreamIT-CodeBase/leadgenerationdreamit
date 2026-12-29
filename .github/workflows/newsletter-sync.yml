@@ -1,0 +1,19 @@
+name: Newsletter Blog & Case Study Sync
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  sync-and-send:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Newsletter Sync & Send
+        env:
+          NEWSLETTER_CRON_SECRET: ${{ secrets.NEWSLETTER_CRON_SECRET }}
+        run: |
+          curl -fsS -X POST "https://dreamitleadapi-dshjfhfegxe0eea3.eastasia-01.azurewebsites.net/newsletter/sync-and-send" \
+            -H "X-Newsletter-Secret: ${NEWSLETTER_CRON_SECRET}" \
+            -H "Content-Type: application/json" \
+            -d '{}'
